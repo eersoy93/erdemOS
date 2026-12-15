@@ -39,7 +39,7 @@ int main(void) {
     }
     
     if (console_fd >= 0) {
-        // Set UTF-8 mode (KD_UNICODE)
+        // Set UTF-8 mode (K_UNICODE)
         ioctl(console_fd, KDSKBMODE, K_UNICODE);
         close(console_fd);
     }
