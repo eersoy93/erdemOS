@@ -27,6 +27,7 @@ SRC_DIR=src
 OUTPUT_DIR=output
 INITRAMFS_DIR="$OUTPUT_DIR/initramfs"
 CFLAGS="-Wall -Wextra -O2 -static"
+CONSOLE_FONT=/usr/share/consolefonts/Lat15-Fixed16.psf.gz
 
 # Outputs
 OUTPUT_INIT="$OUTPUT_DIR/init"
@@ -44,6 +45,7 @@ require_cmd() { command -v "$1" >/dev/null 2>&1 || die "Required command not fou
 for cmd in "$CC" cpio gzip; do
     require_cmd "$cmd"
 done
+[[ -r "$CONSOLE_FONT" ]] || die "Missing $CONSOLE_FONT (install console-setup-linux)"
 
 # Create output directory
 mkdir -p "$OUTPUT_DIR"
@@ -98,13 +100,14 @@ info "[6/6] Creating initramfs with all binaries"
 
 # Clean and create initramfs directory
 rm -rf "$INITRAMFS_DIR"
-mkdir -p "$INITRAMFS_DIR/bin"
+mkdir -p "$INITRAMFS_DIR/bin" "$INITRAMFS_DIR/usr/share/erdemOS"
 
 # Copy binaries
 cp "$OUTPUT_INIT" "$INITRAMFS_DIR/bin/init"
 cp "$OUTPUT_ERSH" "$INITRAMFS_DIR/bin/ersh"
 cp "$OUTPUT_POWEROFF" "$INITRAMFS_DIR/bin/poweroff"
 cp "$OUTPUT_LOADKEYS" "$INITRAMFS_DIR/bin/loadkeys"
+gzip -dc "$CONSOLE_FONT" > "$INITRAMFS_DIR/usr/share/erdemOS/console.psf"
 chmod +x "$INITRAMFS_DIR/bin/init"
 chmod +x "$INITRAMFS_DIR/bin/ersh"
 chmod +x "$INITRAMFS_DIR/bin/poweroff"

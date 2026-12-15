@@ -8,8 +8,9 @@ Simple Linux userspace environment with a custom init system and shell (ersh) th
 - qemu-system-x86_64
 - Linux kernel (available at /boot/vmlinuz-*)
 - cpio, gzip
+- Debian/Ubuntu `console-setup-linux` (provides the Turkish console font)
 
-On Debian/Ubuntu: `sudo apt-get install build-essential qemu-system-x86 cpio gzip`
+On Debian/Ubuntu: `sudo apt-get install build-essential qemu-system-x86 cpio gzip console-setup-linux`
 
 ## Build and run
 ```bash
