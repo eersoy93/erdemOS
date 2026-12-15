@@ -1,7 +1,7 @@
 # erdemOS
 Simple Linux userspace environment with a custom init system and shell (ersh) that boots with the host system's Linux kernel in QEMU.
 
-![erdemOS 0.0.3](doc/erdemOS_0_0_3.png)
+![erdemOS 0.0.4](doc/erdemOS_0_0_4.png)
 
 ## Features
 - **Custom init system** - Minimal init process with proper signal handling
