@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#define _GNU_SOURCE
+
 #include <unistd.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -19,6 +21,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <errno.h>
 #include "../include/colors.h"
 #include "../include/version.h"
 
@@ -100,7 +103,7 @@ static void write_permissions(mode_t mode)
 // Built-in commands
 
 // Forward declaration for recursive directory removal
-static int remove_directory_recursive(const char *path);
+static int remove_directory_recursive(int parent_fd, const char *path);
 
 static int builtin_cd(char **args)
 {
@@ -220,6 +223,7 @@ static int builtin_help(char **args)
             write_str(ERDEMOS_COMMAND_COLOR "rm" ERDEMOS_PRIMARY_COLOR " - Remove file or directory\n");
             write_str(ERDEMOS_PRIMARY_COLOR "Usage: " ERDEMOS_COMMAND_COLOR "rm [-rf] [file/dir ...]" COLOR_RESET "\n");
             write_str(ERDEMOS_PRIMARY_COLOR "Removes files or directories.\n");
+            write_str("Symbolic links are removed without following them.\n");
             write_str("Options:\n");
             write_str("  -r, -R  Remove directories recursively\n");
             write_str("  -f      Force removal, ignore errors\n" COLOR_RESET);
@@ -523,15 +527,51 @@ static int builtin_rm(char **args)
     // Process each path argument
     while (args[arg_idx] != NULL)
     {
-        const char *path = args[arg_idx];
+        const char *original_path = args[arg_idx];
+        char path[MAX_CMD_LEN];
+        strcpy(path, original_path);
+        size_t len = strlen(path);
+        int trailing_slash = len > 1 && path[len - 1] == '/';
+        while (len > 1 && path[len - 1] == '/')
+        {
+            path[--len] = '\0';
+        }
+
+        char *name = strrchr(path, '/');
+        const char *parent = ".";
+        if (name != NULL)
+        {
+            if (name == path)
+            {
+                parent = "/";
+                name = path[1] == '\0' ? "." : path + 1;
+            }
+            else
+            {
+                *name++ = '\0';
+                parent = path;
+            }
+        }
+        else
+        {
+            name = path;
+        }
+
+        int parent_fd = open(parent, O_PATH | O_DIRECTORY | O_CLOEXEC);
         struct stat st;
 
-        if (stat(path, &st) != 0)
+        if (parent_fd < 0 ||
+            fstatat(parent_fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
+            (trailing_slash && !S_ISDIR(st.st_mode)))
         {
+            if (parent_fd >= 0)
+            {
+                close(parent_fd);
+            }
             if (!force)
             {
                 write_str(ERDEMOS_ERROR_COLOR "ersh: rm: cannot stat: " COLOR_RESET);
-                write_str(path);
+                write_str(original_path);
                 write_str("\n");
                 return 1;
             }
@@ -544,19 +584,24 @@ static int builtin_rm(char **args)
             if (!recursive)
             {
                 write_str(ERDEMOS_ERROR_COLOR "ersh: rm: cannot remove directory (use -r): " COLOR_RESET);
-                write_str(path);
+                write_str(original_path);
                 write_str("\n");
-                if (!force) return 1;
+                if (!force)
+                {
+                    close(parent_fd);
+                    return 1;
+                }
             }
             else
             {
-                if (remove_directory_recursive(path) != 0)
+                if (remove_directory_recursive(parent_fd, name) != 0)
                 {
                     if (!force)
                     {
                         write_str(ERDEMOS_ERROR_COLOR "ersh: rm: cannot remove directory: " COLOR_RESET);
-                        write_str(path);
+                        write_str(original_path);
                         write_str("\n");
+                        close(parent_fd);
                         return 1;
                     }
                 }
@@ -564,62 +609,63 @@ static int builtin_rm(char **args)
         }
         else
         {
-            if (unlink(path) != 0)
+            if (unlinkat(parent_fd, name, 0) != 0)
             {
                 if (!force)
                 {
                     write_str(ERDEMOS_ERROR_COLOR "ersh: rm: cannot remove file: " COLOR_RESET);
-                    write_str(path);
+                    write_str(original_path);
                     write_str("\n");
+                    close(parent_fd);
                     return 1;
                 }
             }
         }
 
+        close(parent_fd);
         arg_idx++;
     }
 
     return 0;
 }
 
-static int remove_directory_recursive(const char *path)
+static int remove_directory_recursive(int parent_fd, const char *path)
 {
-    DIR *dir = opendir(path);
-    if (dir == NULL)
+    int fd = openat(parent_fd, path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
     {
         return -1;
     }
 
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL)
+    DIR *dir = fdopendir(fd);
+    if (dir == NULL)
     {
-        // Skip . and ..
+        close(fd);
+        return -1;
+    }
+
+    struct dirent *entry;
+    for (;;)
+    {
+        errno = 0;
+        entry = readdir(dir);
+        if (entry == NULL)
+        {
+            if (errno != 0)
+            {
+                closedir(dir);
+                return -1;
+            }
+            break;
+        }
+
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
         {
             continue;
         }
 
-        // Build full path
-        char fullpath[1024];
-        int written = 0;
-        const char *p = path;
-        while (*p && written < 1023)
-        {
-            fullpath[written++] = *p++;
-        }
-        if (written < 1023 && fullpath[written-1] != '/')
-        {
-            fullpath[written++] = '/';
-        }
-        p = entry->d_name;
-        while (*p && written < 1023)
-        {
-            fullpath[written++] = *p++;
-        }
-        fullpath[written] = '\0';
-
         struct stat st;
-        if (stat(fullpath, &st) != 0)
+        if (fstatat(fd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0)
         {
             closedir(dir);
             return -1;
@@ -627,7 +673,7 @@ static int remove_directory_recursive(const char *path)
 
         if (S_ISDIR(st.st_mode))
         {
-            if (remove_directory_recursive(fullpath) != 0)
+            if (remove_directory_recursive(fd, entry->d_name) != 0)
             {
                 closedir(dir);
                 return -1;
@@ -635,7 +681,7 @@ static int remove_directory_recursive(const char *path)
         }
         else
         {
-            if (unlink(fullpath) != 0)
+            if (unlinkat(fd, entry->d_name, 0) != 0)
             {
                 closedir(dir);
                 return -1;
@@ -643,8 +689,11 @@ static int remove_directory_recursive(const char *path)
         }
     }
 
-    closedir(dir);
-    return rmdir(path);
+    if (closedir(dir) != 0)
+    {
+        return -1;
+    }
+    return unlinkat(parent_fd, path, AT_REMOVEDIR);
 }
 
 static int builtin_touch(char **args)
