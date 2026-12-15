@@ -15,7 +15,6 @@
 #include <unistd.h>
 #include <sys/reboot.h>
 #include <linux/reboot.h>
-#include <string.h>
 #include "../include/colors.h"
 
 int main(void) {
