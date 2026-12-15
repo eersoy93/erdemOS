@@ -3,13 +3,6 @@ Simple Linux userspace environment with a custom init system and shell (ersh) th
 
 ![erdemOS 0.0.4](doc/erdemOS_0_0_4.png)
 
-## Features
-- **Custom init system** - Minimal init process with proper signal handling
-- **ersh (Erdem Shell)** - Custom shell with built-in commands
-- **Colorized output** - ANSI color support with erdemOS color scheme
-- **Power management** - Integrated poweroff command
-- **Static binaries** - Self-contained executables with no dependencies
-
 ## Requirements
 - gcc (with static linking support)
 - qemu-system-x86_64
