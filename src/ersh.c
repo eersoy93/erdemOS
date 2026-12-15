@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <stdio.h>
 #include "../include/colors.h"
 #include "../include/version.h"
 
@@ -215,7 +216,7 @@ static int builtin_help(char **args)
         {
             write_str(ERDEMOS_COMMAND_COLOR "poweroff" ERDEMOS_PRIMARY_COLOR " - Power off system\n");
             write_str(ERDEMOS_PRIMARY_COLOR "Usage: " ERDEMOS_COMMAND_COLOR "poweroff" COLOR_RESET "\n");
-            write_str(ERDEMOS_PRIMARY_COLOR "Exits the shell and powers off the system.\n" COLOR_RESET);
+            write_str(ERDEMOS_PRIMARY_COLOR "Powers off the system; the shell remains open if it fails.\n" COLOR_RESET);
             return 0;
         }
         if (strcmp(cmd, "pwd") == 0)
@@ -470,11 +471,43 @@ static int builtin_mkdir(char **args)
 static int builtin_poweroff(char **args)
 {
     (void)args;
-    write_str(ERDEMOS_WARNING_COLOR "Exiting shell and powering off..." COLOR_RESET "\n");
-    sync();
-    execl("/bin/poweroff", "poweroff", NULL);
-    // If execl fails, just exit normally
-    exit(0);
+    pid_t pid = fork();
+    if (pid == 0)
+    {
+        execl("/bin/poweroff", "poweroff", NULL);
+        perror("ersh: poweroff: cannot execute /bin/poweroff");
+        _exit(127);
+    }
+    if (pid < 0)
+    {
+        perror("ersh: poweroff: cannot start process");
+        return 1;
+    }
+
+    int status;
+    while (waitpid(pid, &status, 0) < 0)
+    {
+        if (errno != EINTR)
+        {
+            perror("ersh: poweroff: cannot wait for process");
+            return 1;
+        }
+    }
+    if (WIFEXITED(status))
+    {
+        int exit_status = WEXITSTATUS(status);
+        if (exit_status != 0)
+        {
+            return exit_status;
+        }
+        fprintf(stderr, "ersh: poweroff: process exited without powering off\n");
+        return 1;
+    }
+    if (WIFSIGNALED(status))
+    {
+        fprintf(stderr, "ersh: poweroff: process terminated by signal %d\n", WTERMSIG(status));
+    }
+    return 1;
 }
 
 static int builtin_pwd(char **args)

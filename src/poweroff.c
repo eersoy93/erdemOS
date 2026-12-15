@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <sys/reboot.h>
 #include <linux/reboot.h>
+#include <stdio.h>
 #include "../include/colors.h"
 
 int main(void)
@@ -24,7 +25,12 @@ int main(void)
     (void)ret;
 
     sync();
-    reboot(LINUX_REBOOT_CMD_POWER_OFF);
+    if (reboot(LINUX_REBOOT_CMD_POWER_OFF) < 0)
+    {
+        perror("poweroff: cannot power off");
+        return 1;
+    }
 
-    return 0;
+    fprintf(stderr, "poweroff: system did not power off\n");
+    return 1;
 }
