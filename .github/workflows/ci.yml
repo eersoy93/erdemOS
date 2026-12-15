@@ -1,0 +1,39 @@
+name: Build and run
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo -A apt-get update
+          sudo -A env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            build-essential console-setup-linux cpio gzip linux-image-generic \
+            qemu-system-x86 xauth xvfb
+          echo 'Defaults env_keep += "DISPLAY XAUTHORITY"' | sudo -A tee /etc/sudoers.d/erdem-ci-x11 > /dev/null
+
+      - name: Run build.sh
+        run: ./build.sh
+
+      - name: Run run.sh
+        run: |
+          # run.sh starts QEMU as root, so timeout must run as root too.
+          if sudo -A timeout --kill-after=10s 60s xvfb-run -a ./run.sh; then
+            echo "run.sh exited unexpectedly" >&2
+            exit 1
+          else
+            status=$?
+            if [ "$status" -ne 124 ]; then
+              exit "$status"
+            fi
+          fi
