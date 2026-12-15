@@ -42,22 +42,26 @@
 #define TR_C_cedil  0xC7  // Ç (Latin-1: 199)
 
 // Simple write wrapper
-static void write_str(const char *str) {
+static void write_str(const char *str)
+{
     ssize_t ret = write(1, str, strlen(str));
     (void)ret;  // Ignore return value intentionally
 }
 
 // Enable UTF-8 mode on console for proper Turkish character display
-static void enable_utf8_mode(int fd) {
+static void enable_utf8_mode(int fd)
+{
     // Set console to UTF-8 mode
-    if (ioctl(fd, KDSKBMODE, K_UNICODE) < 0) {
+    if (ioctl(fd, KDSKBMODE, K_UNICODE) < 0)
+    {
         // Fallback to K_XLATE if K_UNICODE fails
         ioctl(fd, KDSKBMODE, K_XLATE);
     }
 }
 
 // Set up Unicode map for Turkish characters (ISO-8859-9 / Latin-5)
-static void setup_turkish_unicode_map(int fd) {
+static void setup_turkish_unicode_map(int fd)
+{
     struct unipair turkish_map[] = {
         // Turkish-specific characters mapping Latin-5 positions to Unicode
         { 0x00C7, 0xC7 },  // Ç -> position 199
@@ -83,7 +87,8 @@ static void setup_turkish_unicode_map(int fd) {
 }
 
 // Turkish Q layout modifications (scan code -> key code mapping)
-static void load_turkish_q(int fd) {
+static void load_turkish_q(int fd)
+{
     struct kbentry entry;
     
     // Turkish specific keys for Turkish Q layout
@@ -349,7 +354,8 @@ static void load_turkish_q(int fd) {
 }
 
 // Turkish F layout modifications
-static void load_turkish_f(int fd) {
+static void load_turkish_f(int fd)
+{
     struct kbentry entry;
     
     // Turkish F is a different layout with keys rearranged
@@ -532,7 +538,8 @@ static void load_turkish_f(int fd) {
 }
 
 // US English layout (restore defaults)
-static void load_us_english(int fd) {
+static void load_us_english(int fd)
+{
     struct kbentry entry;
     
     // Normal (unshifted) keys - Table 0
@@ -771,8 +778,10 @@ static void load_us_english(int fd) {
 }
 
 // Load keyboard layout
-int main(int argc, char *argv[]) {
-    if (argc != 2) {
+int main(int argc, char *argv[])
+{
+    if (argc != 2)
+    {
         write_str(ERDEMOS_ERROR_COLOR "Usage: loadkeys [us|trq|trf]\n" COLOR_RESET);
         write_str(ERDEMOS_PRIMARY_COLOR "  us  - English (US) keyboard layout\n");
         write_str(ERDEMOS_PRIMARY_COLOR "  trq - Turkish Q keyboard layout\n");
@@ -785,7 +794,8 @@ int main(int argc, char *argv[]) {
     // Validate layout parameter
     if (strcmp(layout, "us") != 0 && 
         strcmp(layout, "trq") != 0 && 
-        strcmp(layout, "trf") != 0) {
+        strcmp(layout, "trf") != 0)
+    {
         write_str(ERDEMOS_ERROR_COLOR "loadkeys: invalid layout: " COLOR_RESET);
         write_str(layout);
         write_str("\n");
@@ -795,13 +805,16 @@ int main(int argc, char *argv[]) {
 
     // Open console device
     int fd = open("/dev/console", O_RDWR);
-    if (fd < 0) {
+    if (fd < 0)
+    {
         // Try /dev/tty0 as fallback
         fd = open("/dev/tty0", O_RDWR);
-        if (fd < 0) {
+        if (fd < 0)
+        {
             // Try current tty
             fd = open("/dev/tty", O_RDWR);
-            if (fd < 0) {
+            if (fd < 0)
+            {
                 write_str(ERDEMOS_ERROR_COLOR "loadkeys: cannot open console device\n" COLOR_RESET);
                 write_str(ERDEMOS_WARNING_COLOR "Note: This command requires console access\n" COLOR_RESET);
                 return 1;
@@ -810,10 +823,13 @@ int main(int argc, char *argv[]) {
     }
 
     // Load the appropriate keyboard layout
-    if (strcmp(layout, "us") == 0) {
+    if (strcmp(layout, "us") == 0)
+    {
         load_us_english(fd);
         write_str(ERDEMOS_PRIMARY_COLOR "Keyboard layout set to: " ERDEMOS_COMMAND_COLOR "English (US)" COLOR_RESET "\n");
-    } else if (strcmp(layout, "trq") == 0) {
+    }
+    else if (strcmp(layout, "trq") == 0)
+    {
         // Enable UTF-8 mode for Turkish character support
         enable_utf8_mode(fd);
         // Set up Unicode mappings for Turkish characters
@@ -822,7 +838,9 @@ int main(int argc, char *argv[]) {
         load_us_english(fd);
         load_turkish_q(fd);
         write_str(ERDEMOS_PRIMARY_COLOR "Keyboard layout set to: " ERDEMOS_COMMAND_COLOR "Turkish Q" COLOR_RESET "\n");
-    } else if (strcmp(layout, "trf") == 0) {
+    }
+    else if (strcmp(layout, "trf") == 0)
+    {
         // Enable UTF-8 mode for Turkish character support
         enable_utf8_mode(fd);
         // Set up Unicode mappings for Turkish characters

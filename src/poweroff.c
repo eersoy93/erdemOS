@@ -17,7 +17,8 @@
 #include <linux/reboot.h>
 #include "../include/colors.h"
 
-int main(void) {
+int main(void)
+{
     const char msg[] = ERDEMOS_ERROR_COLOR "Power off..." COLOR_RESET "\n";
     ssize_t ret = write(1, msg, sizeof(msg) - 1);
     (void)ret;
