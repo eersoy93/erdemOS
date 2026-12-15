@@ -33,7 +33,7 @@ OUTPUT_INIT="$OUTPUT_DIR/init"
 OUTPUT_ERSH="$OUTPUT_DIR/ersh"
 OUTPUT_POWEROFF="$OUTPUT_DIR/poweroff"
 OUTPUT_LOADKEYS="$OUTPUT_DIR/loadkeys"
-INITRAMFS_FILE="$OUTPUT_DIR/initramfs.cpio.gz"
+OUTPUT_INITRAMFS_FILE="$OUTPUT_DIR/initramfs.cpio.gz"
 
 # Helper functions
 info() { echo "[$(date +%H:%M:%S)] $*"; }
@@ -112,7 +112,7 @@ chmod +x "$INITRAMFS_DIR/bin/loadkeys"
 
 # Package into initramfs
 cd "$INITRAMFS_DIR"
-find . | cpio -o -H newc 2>/dev/null | gzip > "$ROOT_DIR/$INITRAMFS_FILE"
+find . | cpio -o -H newc 2>/dev/null | gzip > "$ROOT_DIR/$OUTPUT_INITRAMFS_FILE"
 cd "$ROOT_DIR"
 
 # Clean up temporary initramfs directory
@@ -124,4 +124,4 @@ info "  Init binary:     $OUTPUT_INIT"
 info "  Ersh binary:     $OUTPUT_ERSH"
 info "  Poweroff binary: $OUTPUT_POWEROFF"
 info "  Loadkeys binary: $OUTPUT_LOADKEYS"
-info "  Initramfs:       $INITRAMFS_FILE"
+info "  Initramfs:       $OUTPUT_INITRAMFS_FILE"
