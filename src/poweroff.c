@@ -21,9 +21,9 @@ int main(void) {
     const char msg[] = ERDEMOS_ERROR_COLOR "Power off..." COLOR_RESET "\n";
     ssize_t ret = write(1, msg, sizeof(msg) - 1);
     (void)ret;
-    
+
     sync();
     reboot(LINUX_REBOOT_CMD_POWER_OFF);
-    
+
     return 0;
 }
