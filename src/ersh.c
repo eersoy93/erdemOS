@@ -30,12 +30,26 @@
 #define MAX_ARGS 64
 
 static int init_shell;
+static int output_error;
 
-// Simple write wrapper
 static void write_str(const char *str)
 {
-    ssize_t ret = write(1, str, strlen(str));
-    (void)ret;  // Ignore return value intentionally
+    size_t remaining = strlen(str);
+
+    while (remaining > 0 && !output_error)
+    {
+        ssize_t written = write(STDOUT_FILENO, str, remaining);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0)
+        {
+            if (written == 0) errno = EIO;
+            perror("ersh: cannot write output");
+            output_error = 1;
+            return;
+        }
+        str += written;
+        remaining -= (size_t)written;
+    }
 }
 
 static int read_command(char *line, size_t size)
@@ -111,7 +125,12 @@ static int wait_for_child(pid_t pid)
             return 1;
         }
     }
-    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    if (WIFSIGNALED(status))
+    {
+        fprintf(stderr, "ersh: process terminated by signal %d\n", WTERMSIG(status));
+    }
+    return 1;
 }
 
 // Write size right-aligned in a field of width 10
@@ -174,12 +193,12 @@ static int builtin_cd(char **args)
 {
     if (args[1] == NULL)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: cd: missing argument" COLOR_RESET "\n");
+        fprintf(stderr, ERDEMOS_ERROR_COLOR "ersh: cd: missing argument" COLOR_RESET "\n");
         return 1;
     }
     if (chdir(args[1]) != 0)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: cd: cannot change directory" COLOR_RESET "\n");
+        fprintf(stderr, "ersh: cd: cannot change directory to '%s': %s\n", args[1], strerror(errno));
         return 1;
     }
     return 0;
@@ -198,7 +217,7 @@ static int builtin_exit(char **args)
     (void)args;
     if (init_shell)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: exit: cannot exit the top-level shell" COLOR_RESET "\n");
+        fprintf(stderr, ERDEMOS_ERROR_COLOR "ersh: exit: cannot exit the top-level shell" COLOR_RESET "\n");
         return 1;
     }
     exit(0);
@@ -316,9 +335,7 @@ static int builtin_help(char **args)
         }
 
         // Unknown command
-        write_str(ERDEMOS_ERROR_COLOR "ersh: help: unknown command: " COLOR_RESET);
-        write_str(cmd);
-        write_str("\n");
+        fprintf(stderr, ERDEMOS_ERROR_COLOR "ersh: help: unknown command: %s" COLOR_RESET "\n", cmd);
         return 1;
     }
 
@@ -362,8 +379,8 @@ static int builtin_loadkeys(char **args)
 {
     if (args[1] == NULL)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: loadkeys: missing argument" COLOR_RESET "\n");
-        write_str(ERDEMOS_PRIMARY_COLOR "Usage: " ERDEMOS_COMMAND_COLOR "loadkeys [us|trq|trf]" COLOR_RESET "\n");
+        fprintf(stderr, ERDEMOS_ERROR_COLOR "ersh: loadkeys: missing argument" COLOR_RESET "\n");
+        fprintf(stderr, ERDEMOS_PRIMARY_COLOR "Usage: " ERDEMOS_COMMAND_COLOR "loadkeys [us|trq|trf]" COLOR_RESET "\n");
         return 1;
     }
 
@@ -374,10 +391,8 @@ static int builtin_loadkeys(char **args)
         strcmp(layout, "trq") != 0 && 
         strcmp(layout, "trf") != 0)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: loadkeys: invalid layout: " COLOR_RESET);
-        write_str(layout);
-        write_str("\n");
-        write_str(ERDEMOS_PRIMARY_COLOR "Valid layouts: us, trq, trf\n" COLOR_RESET);
+        fprintf(stderr, ERDEMOS_ERROR_COLOR "ersh: loadkeys: invalid layout: %s" COLOR_RESET "\n", layout);
+        fprintf(stderr, ERDEMOS_PRIMARY_COLOR "Valid layouts: us, trq, trf\n" COLOR_RESET);
         return 1;
     }
 
@@ -388,13 +403,13 @@ static int builtin_loadkeys(char **args)
         // Child process
         char *loadkeys_args[] = {"/bin/loadkeys", (char *)layout, NULL};
         execv("/bin/loadkeys", loadkeys_args);
-        // If execv fails, show error
-        write_str(ERDEMOS_ERROR_COLOR "ersh: loadkeys: failed to execute /bin/loadkeys\n" COLOR_RESET);
-        _exit(1);
+        int error = errno;
+        perror("ersh: loadkeys: cannot execute /bin/loadkeys");
+        _exit(error == ENOENT ? 127 : 126);
     }
     else if (pid < 0)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: loadkeys: fork failed\n" COLOR_RESET);
+        perror("ersh: loadkeys: cannot start process");
         return 1;
     }
     else
@@ -510,15 +525,13 @@ static int builtin_mkdir(char **args)
 {
     if (args[1] == NULL)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: mkdir: missing argument" COLOR_RESET "\n");
+        fprintf(stderr, ERDEMOS_ERROR_COLOR "ersh: mkdir: missing argument" COLOR_RESET "\n");
         return 1;
     }
 
     if (mkdir(args[1], 0755) != 0)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: mkdir: cannot create directory: " COLOR_RESET);
-        write_str(args[1]);
-        write_str("\n");
+        fprintf(stderr, "ersh: mkdir: cannot create directory '%s': %s\n", args[1], strerror(errno));
         return 1;
     }
 
@@ -580,7 +593,7 @@ static int builtin_pwd(char **args)
     }
     else
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: pwd: failed to get current directory" COLOR_RESET "\n");
+        perror("ersh: pwd: cannot get current directory");
         return 1;
     }
 }
@@ -589,7 +602,7 @@ static int builtin_rm(char **args)
 {
     if (args[1] == NULL)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: rm: missing argument" COLOR_RESET "\n");
+        fprintf(stderr, ERDEMOS_ERROR_COLOR "ersh: rm: missing argument" COLOR_RESET "\n");
         return 1;
     }
 
@@ -618,7 +631,7 @@ static int builtin_rm(char **args)
     if (args[arg_idx] == NULL)
     {
         if (force) return 0;
-        write_str(ERDEMOS_ERROR_COLOR "ersh: rm: missing operand" COLOR_RESET "\n");
+        fprintf(stderr, ERDEMOS_ERROR_COLOR "ersh: rm: missing operand" COLOR_RESET "\n");
         return 1;
     }
 
@@ -782,7 +795,7 @@ static int builtin_touch(char **args)
 {
     if (args[1] == NULL)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: touch: missing argument" COLOR_RESET "\n");
+        fprintf(stderr, ERDEMOS_ERROR_COLOR "ersh: touch: missing argument" COLOR_RESET "\n");
         return 1;
     }
 
@@ -890,14 +903,13 @@ static int execute(char **args)
     {
         // Child process
         execvp(args[0], args);
-        write_str(ERDEMOS_ERROR_COLOR "ersh: command not found: " ERDEMOS_COMMAND_COLOR);
-        write_str(args[0]);
-        write_str("\n");
-        _exit(127);
+        int error = errno;
+        fprintf(stderr, "ersh: cannot execute '%s': %s\n", args[0], strerror(error));
+        _exit(error == ENOENT ? 127 : 126);
     }
     else if (pid < 0)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: fork failed" COLOR_RESET "\n");
+        perror("ersh: cannot start process");
         return 1;
     }
     else
@@ -921,6 +933,7 @@ int main(int argc, char **argv)
     {
         // Print prompt
         write_str(ERDEMOS_PROMPT_COLOR "> " ERDEMOS_COMMAND_COLOR);
+        if (output_error) break;
 
         // Read command
         int read_result = read_command(line, sizeof(line));
@@ -945,9 +958,10 @@ int main(int argc, char **argv)
         {
             status = execute(args);
         }
+        if (output_error) break;
     }
 
     write_str("\n");
-    return status;
+    return output_error ? 1 : status;
 }
 

@@ -28,6 +28,24 @@
 #define FONT_HEIGHT 16
 #define MAX_FONT_MAPPINGS 4096
 
+static int write_all(int fd, const void *buffer, size_t length)
+{
+    const char *data = buffer;
+    while (length > 0)
+    {
+        ssize_t written = write(fd, data, length);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0)
+        {
+            if (written == 0) errno = EIO;
+            return -1;
+        }
+        data += written;
+        length -= (size_t)written;
+    }
+    return 0;
+}
+
 static int read_font_word(FILE *font, unsigned short *value)
 {
     int low = fgetc(font);
@@ -155,9 +173,9 @@ int main(void)
 {
     // Enable UTF-8 output and clear the screen.
     const char clear[] = "\033%G\033[2J\033[H";
-    ssize_t ret = write(1, clear, sizeof(clear) - 1);
-    if (ret < 0)
+    if (write_all(STDOUT_FILENO, clear, sizeof(clear) - 1) != 0)
     {
+        perror("init: cannot write console setup");
         return 1;
     }
 
@@ -191,9 +209,9 @@ int main(void)
 
     // Print message
     const char msg[] = ERDEMOS_PRIMARY_COLOR "Welcome to erdemOS " ERDEMOS_VERSION "!\n";
-    ret = write(1, msg, sizeof(msg) - 1);
-    if (ret < 0)
+    if (write_all(STDOUT_FILENO, msg, sizeof(msg) - 1) != 0)
     {
+        perror("init: cannot write welcome message");
         return 1;
     }
 
@@ -208,13 +226,22 @@ int main(void)
     }
     else if (kbd_pid > 0)
     {
-        while (waitpid(kbd_pid, NULL, 0) < 0)
+        int status;
+        pid_t child;
+        while ((child = waitpid(kbd_pid, &status, 0)) < 0 && errno == EINTR)
         {
-            if (errno != EINTR)
-            {
-                perror("init: cannot wait for loadkeys");
-                break;
-            }
+        }
+        if (child < 0)
+        {
+            perror("init: cannot wait for loadkeys");
+        }
+        else if (WIFEXITED(status) && WEXITSTATUS(status) != 0)
+        {
+            fprintf(stderr, "init: loadkeys exited with status %d\n", WEXITSTATUS(status));
+        }
+        else if (WIFSIGNALED(status))
+        {
+            fprintf(stderr, "init: loadkeys terminated by signal %d\n", WTERMSIG(status));
         }
     }
     else
@@ -240,9 +267,22 @@ int main(void)
 
         for (;;)
         {
-            pid_t child = waitpid(-1, NULL, 0);
+            int status;
+            pid_t child = waitpid(-1, &status, 0);
             if (child == pid)
             {
+                if (WIFEXITED(status))
+                {
+                    fprintf(stderr, "init: shell exited with status %d; restarting\n", WEXITSTATUS(status));
+                }
+                else if (WIFSIGNALED(status))
+                {
+                    fprintf(stderr, "init: shell terminated by signal %d; restarting\n", WTERMSIG(status));
+                }
+                else
+                {
+                    fprintf(stderr, "init: shell terminated; restarting\n");
+                }
                 break;
             }
             if (child < 0 && errno != EINTR)
@@ -257,7 +297,6 @@ int main(void)
             }
         }
 
-        fprintf(stderr, "init: shell exited; restarting\n");
         sleep(1);
     }
 }
