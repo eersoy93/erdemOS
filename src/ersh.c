@@ -1,4 +1,4 @@
-// Copyright 2025 Erdem Ersoy (eersoy93)
+// Copyright 2025-2026 Erdem Ersoy (eersoy93)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -106,7 +106,7 @@ static int builtin_cd(char **args) {
 static int builtin_copyright(char **args) {
     (void)args;
     write_str(ERDEMOS_PRIMARY_COLOR "erdemOS " ERDEMOS_VERSION "\n\n");
-    write_str(ERDEMOS_PRIMARY_COLOR "Copyright (c) 2025 Erdem Ersoy (eersoy93)\n" COLOR_RESET);
+    write_str(ERDEMOS_PRIMARY_COLOR "Copyright (c) 2025-2026 Erdem Ersoy (eersoy93)\n" COLOR_RESET);
     return 0;
 }
 

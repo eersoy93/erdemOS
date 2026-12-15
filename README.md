@@ -73,7 +73,7 @@ erdemOS uses ANSI escape codes with the following color scheme:
 - **Red** - Errors
 
 ## Copyright and License
-Copyright (c) 2025 Erdem Ersoy (eersoy93)
+Copyright (c) 2025-2026 Erdem Ersoy (eersoy93)
 
 Licensed with Apache License 2.0
 

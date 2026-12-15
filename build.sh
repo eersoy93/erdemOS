@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Copyright 2025 Erdem Ersoy (eersoy93)
+# Copyright 2025-2026 Erdem Ersoy (eersoy93)
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -57,7 +57,7 @@ VERSION_MINOR=$(echo "$VERSION" | cut -d. -f2)
 VERSION_PATCH=$(echo "$VERSION" | cut -d. -f3)
 
 cat > include/version.h << EOF
-// Copyright 2025 Erdem Ersoy (eersoy93)
+// Copyright 2025-2026 Erdem Ersoy (eersoy93)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
