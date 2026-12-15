@@ -13,21 +13,15 @@
 // limitations under the License.
 
 #include <unistd.h>
-#include <signal.h>
 #include <sys/wait.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <fcntl.h>
 #include <linux/kd.h>
+#include <errno.h>
+#include <stdio.h>
 #include "../include/colors.h"
 #include "../include/version.h"
-
-// Add proper process reaping
-void sigchld_handler(int sig)
-{
-    (void)sig;  // Unused parameter
-    while (waitpid(-1, NULL, WNOHANG) > 0);
-}
 
 int main(void)
 {
@@ -65,34 +59,67 @@ int main(void)
         return 1;
     }
 
-    // Setup signal handlers
-    signal(SIGCHLD, sigchld_handler);
-
     // Load English keyboard layout before starting shell
     pid_t kbd_pid = fork();
     if (kbd_pid == 0)
     {
         // Child process - load keyboard
         execl("/bin/loadkeys", "loadkeys", "us", NULL);
+        perror("init: cannot execute loadkeys");
         _exit(1);
     }
     else if (kbd_pid > 0)
     {
-        // Wait for loadkeys to complete
-        waitpid(kbd_pid, NULL, 0);
+        while (waitpid(kbd_pid, NULL, 0) < 0)
+        {
+            if (errno != EINTR)
+            {
+                perror("init: cannot wait for loadkeys");
+                break;
+            }
+        }
+    }
+    else
+    {
+        perror("init: cannot start loadkeys");
     }
 
-    // Fork and exec a shell
-    pid_t pid = fork();
-    if (pid == 0)
+    while (1)
     {
-        execl("/bin/ersh", "ersh", NULL);
-        _exit(1);
-    }
+        pid_t pid = fork();
+        if (pid == 0)
+        {
+            execl("/bin/ersh", "ersh", "--init-shell", NULL);
+            perror("init: cannot execute ersh");
+            _exit(1);
+        }
+        if (pid < 0)
+        {
+            perror("init: cannot start ersh");
+            sleep(1);
+            continue;
+        }
 
-    // Wait for children instead of infinite loop
-    while(1)
-    {
-        pause();
+        for (;;)
+        {
+            pid_t child = waitpid(-1, NULL, 0);
+            if (child == pid)
+            {
+                break;
+            }
+            if (child < 0 && errno != EINTR)
+            {
+                if (errno == ECHILD)
+                {
+                    perror("init: cannot wait for child");
+                    break;
+                }
+                perror("init: cannot wait for child");
+                sleep(1);
+            }
+        }
+
+        fprintf(stderr, "init: shell exited; restarting\n");
+        sleep(1);
     }
 }

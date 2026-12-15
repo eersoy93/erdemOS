@@ -28,6 +28,8 @@
 #define MAX_CMD_LEN 1024
 #define MAX_ARGS 64
 
+static int init_shell;
+
 // Simple write wrapper
 static void write_str(const char *str)
 {
@@ -131,6 +133,11 @@ static int builtin_copyright(char **args)
 static int builtin_exit(char **args)
 {
     (void)args;
+    if (init_shell)
+    {
+        write_str(ERDEMOS_ERROR_COLOR "ersh: exit: cannot exit the top-level shell" COLOR_RESET "\n");
+        return 1;
+    }
     exit(0);
 }
 
@@ -159,7 +166,7 @@ static int builtin_help(char **args)
         {
             write_str(ERDEMOS_COMMAND_COLOR "exit" ERDEMOS_PRIMARY_COLOR " - Exit shell\n");
             write_str(ERDEMOS_PRIMARY_COLOR "Usage: " ERDEMOS_COMMAND_COLOR "exit" COLOR_RESET "\n");
-            write_str(ERDEMOS_PRIMARY_COLOR "Exits the shell.\n" COLOR_RESET);
+            write_str(ERDEMOS_PRIMARY_COLOR "Exits a nested shell. The top-level shell cannot be exited.\n" COLOR_RESET);
             return 0;
         }
         if (strcmp(cmd, "help") == 0)
@@ -811,11 +818,13 @@ static int execute(char **args)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     char line[MAX_CMD_LEN];
     char *args[MAX_ARGS];
     ssize_t n;
+
+    init_shell = argc == 2 && strcmp(argv[1], "--init-shell") == 0;
 
     write_str(ERDEMOS_PRIMARY_COLOR "\n" "Type " ERDEMOS_COMMAND_COLOR "'help'" ERDEMOS_PRIMARY_COLOR " for built-in commands" COLOR_RESET "\n\n");
 
