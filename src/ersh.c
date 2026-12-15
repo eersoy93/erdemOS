@@ -38,18 +38,80 @@ static void write_str(const char *str)
     (void)ret;  // Ignore return value intentionally
 }
 
+static int read_command(char *line, size_t size)
+{
+    size_t length = 0;
+    int invalid = 0;
+
+    for (;;)
+    {
+        char ch;
+        ssize_t n = read(STDIN_FILENO, &ch, 1);
+        if (n < 0)
+        {
+            if (errno == EINTR) continue;
+            perror("ersh: cannot read command");
+            return -1;
+        }
+        if (n == 0 || ch == '\n')
+        {
+            if (invalid != 0)
+            {
+                fprintf(stderr, "ersh: %s\n", invalid == 1 ?
+                        "command line too long" : "NUL byte in command line");
+                return -2;
+            }
+            if (n == 0 && length == 0) return 0;
+            line[length] = '\0';
+            return 1;
+        }
+        if (invalid != 0) continue;
+        if (ch == '\0')
+        {
+            invalid = 2;
+        }
+        else if (length == size - 1)
+        {
+            invalid = 1;
+        }
+        else
+        {
+            line[length++] = ch;
+        }
+    }
+}
+
 // Parse command line into arguments
 static int parse_args(char *line, char **args)
 {
     int i = 0;
     char *token = strtok(line, " \t\n");
-    while (token != NULL && i < MAX_ARGS - 1)
+    while (token != NULL)
     {
+        if (i == MAX_ARGS - 1)
+        {
+            fprintf(stderr, "ersh: too many arguments (maximum %d)\n", MAX_ARGS - 1);
+            return -1;
+        }
         args[i++] = token;
         token = strtok(NULL, " \t\n");
     }
     args[i] = NULL;
     return i;
+}
+
+static int wait_for_child(pid_t pid)
+{
+    int status;
+    while (waitpid(pid, &status, 0) < 0)
+    {
+        if (errno != EINTR)
+        {
+            perror("ersh: cannot wait for process");
+            return 1;
+        }
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
 // Write size right-aligned in a field of width 10
@@ -91,7 +153,7 @@ static void write_size_aligned(off_t size)
 // Write file permissions in ls -l format
 static void write_permissions(mode_t mode)
 {
-    write_str((S_ISDIR(mode)) ? "d" : "-");
+    write_str(S_ISDIR(mode) ? "d" : S_ISLNK(mode) ? "l" : "-");
     write_str((mode & S_IRUSR) ? "r" : "-");
     write_str((mode & S_IWUSR) ? "w" : "-");
     write_str((mode & S_IXUSR) ? "x" : "-");
@@ -106,7 +168,7 @@ static void write_permissions(mode_t mode)
 // Built-in commands
 
 // Forward declaration for recursive directory removal
-static int remove_directory_recursive(int parent_fd, const char *path);
+static int remove_directory_recursive(int parent_fd, const char *path, int force);
 
 static int builtin_cd(char **args)
 {
@@ -202,7 +264,8 @@ static int builtin_help(char **args)
             write_str(ERDEMOS_PRIMARY_COLOR "Lists files and directories in the specified or current directory.\n");
             write_str("Options:\n");
             write_str("  -a      Show all files including hidden (starting with '.')\n");
-            write_str("  -l      Use long listing format (permissions, size, name)\n" COLOR_RESET);
+            write_str("  -l      Use long listing format (permissions, size, name)\n");
+            write_str("          Symbolic links are listed without following them.\n" COLOR_RESET);
             return 0;
         }
         if (strcmp(cmd, "mkdir") == 0)
@@ -234,14 +297,14 @@ static int builtin_help(char **args)
             write_str("Symbolic links are removed without following them.\n");
             write_str("Options:\n");
             write_str("  -r, -R  Remove directories recursively\n");
-            write_str("  -f      Force removal, ignore errors\n" COLOR_RESET);
+            write_str("  -f      Ignore missing files\n" COLOR_RESET);
             return 0;
         }
         if (strcmp(cmd, "touch") == 0)
         {
-            write_str(ERDEMOS_COMMAND_COLOR "touch" ERDEMOS_PRIMARY_COLOR " - Create empty file\n");
+            write_str(ERDEMOS_COMMAND_COLOR "touch" ERDEMOS_PRIMARY_COLOR " - Create or update file\n");
             write_str(ERDEMOS_PRIMARY_COLOR "Usage: " ERDEMOS_COMMAND_COLOR "touch [file]" COLOR_RESET "\n");
-            write_str(ERDEMOS_PRIMARY_COLOR "Creates an empty file with the specified name.\n" COLOR_RESET);
+            write_str(ERDEMOS_PRIMARY_COLOR "Creates a file or updates its access and modification times.\n" COLOR_RESET);
             return 0;
         }
         if (strcmp(cmd, "version") == 0)
@@ -273,9 +336,10 @@ static int builtin_help(char **args)
     write_str(ERDEMOS_COMMAND_COLOR "poweroff" ERDEMOS_PRIMARY_COLOR "            - Exit shell and power off system\n");
     write_str(ERDEMOS_COMMAND_COLOR "pwd" ERDEMOS_PRIMARY_COLOR "                 - Print working directory\n");
     write_str(ERDEMOS_COMMAND_COLOR "rm [-rf] [file/dir]" ERDEMOS_PRIMARY_COLOR " - Remove file or directory\n");
-    write_str(ERDEMOS_COMMAND_COLOR "touch [file]" ERDEMOS_PRIMARY_COLOR "        - Create empty file\n");
+    write_str(ERDEMOS_COMMAND_COLOR "touch [file]" ERDEMOS_PRIMARY_COLOR "        - Create or update file\n");
     write_str(ERDEMOS_COMMAND_COLOR "version" ERDEMOS_PRIMARY_COLOR "             - Show version\n");
     write_str("\nType " ERDEMOS_COMMAND_COLOR "'help [command]'" ERDEMOS_PRIMARY_COLOR " for detailed help on a specific command.\n");
+    write_str("Arguments are separated by spaces or tabs; quoting and escaping are not supported.\n" COLOR_RESET);
     return 0;
 }
 
@@ -336,9 +400,7 @@ static int builtin_loadkeys(char **args)
     else
     {
         // Parent process - wait for child
-        int status;
-        waitpid(pid, &status, 0);
-        return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+        return wait_for_child(pid);
     }
 }
 
@@ -376,15 +438,26 @@ static int builtin_ls(char **args)
 
     if (dir == NULL)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: ls: cannot open directory: " COLOR_RESET);
-        write_str(path);
-        write_str("\n");
+        fprintf(stderr, "ersh: ls: cannot open '%s': %s\n", path, strerror(errno));
         return 1;
     }
 
     struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL)
+    int result = 0;
+    for (;;)
     {
+        errno = 0;
+        entry = readdir(dir);
+        if (entry == NULL)
+        {
+            if (errno != 0)
+            {
+                fprintf(stderr, "ersh: ls: cannot read '%s': %s\n", path, strerror(errno));
+                result = 1;
+            }
+            break;
+        }
+
         // Skip hidden files unless -a is specified
         if (!show_all && entry->d_name[0] == '.')
         {
@@ -393,27 +466,8 @@ static int builtin_ls(char **args)
 
         if (long_format)
         {
-            // Build full path for stat
-            char fullpath[1024];
-            int written = 0;
-            const char *p = path;
-            while (*p && written < 1023)
-            {
-                fullpath[written++] = *p++;
-            }
-            if (written < 1023 && fullpath[written-1] != '/')
-            {
-                fullpath[written++] = '/';
-            }
-            p = entry->d_name;
-            while (*p && written < 1023)
-            {
-                fullpath[written++] = *p++;
-            }
-            fullpath[written] = '\0';
-
             struct stat st;
-            if (stat(fullpath, &st) == 0)
+            if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0)
             {
                 write_str(ERDEMOS_PRIMARY_COLOR);
                 write_permissions(st.st_mode);
@@ -426,10 +480,9 @@ static int builtin_ls(char **args)
             }
             else
             {
-                // Fallback if stat fails
-                write_str(ERDEMOS_PRIMARY_COLOR);
-                write_str(entry->d_name);
-                write_str(COLOR_RESET "\n");
+                fprintf(stderr, "ersh: ls: cannot stat '%s/%s': %s\n",
+                        path, entry->d_name, strerror(errno));
+                result = 1;
             }
         }
         else
@@ -445,8 +498,12 @@ static int builtin_ls(char **args)
         write_str("\n");
     }
 
-    closedir(dir);
-    return 0;
+    if (closedir(dir) != 0)
+    {
+        fprintf(stderr, "ersh: ls: cannot close '%s': %s\n", path, strerror(errno));
+        result = 1;
+    }
+    return result;
 }
 
 static int builtin_mkdir(char **args)
@@ -560,11 +617,13 @@ static int builtin_rm(char **args)
     // Check if we have a path argument
     if (args[arg_idx] == NULL)
     {
+        if (force) return 0;
         write_str(ERDEMOS_ERROR_COLOR "ersh: rm: missing operand" COLOR_RESET "\n");
         return 1;
     }
 
     // Process each path argument
+    int result = 0;
     while (args[arg_idx] != NULL)
     {
         const char *original_path = args[arg_idx];
@@ -599,88 +658,56 @@ static int builtin_rm(char **args)
 
         int parent_fd = open(parent, O_PATH | O_DIRECTORY | O_CLOEXEC);
         struct stat st;
-
-        if (parent_fd < 0 ||
-            fstatat(parent_fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0 ||
-            (trailing_slash && !S_ISDIR(st.st_mode)))
+        int error = 0;
+        if (parent_fd < 0)
         {
-            if (parent_fd >= 0)
-            {
-                close(parent_fd);
-            }
-            if (!force)
-            {
-                write_str(ERDEMOS_ERROR_COLOR "ersh: rm: cannot stat: " COLOR_RESET);
-                write_str(original_path);
-                write_str("\n");
-                return 1;
-            }
-            arg_idx++;
-            continue;
+            error = errno;
+        }
+        else if (fstatat(parent_fd, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
+        {
+            error = errno;
+        }
+        else if (trailing_slash && !S_ISDIR(st.st_mode))
+        {
+            error = ENOTDIR;
+        }
+        else if (S_ISDIR(st.st_mode))
+        {
+            if (!recursive) error = EISDIR;
+            else if (remove_directory_recursive(parent_fd, name, force) != 0) error = errno;
+        }
+        else if (unlinkat(parent_fd, name, 0) != 0)
+        {
+            error = errno;
         }
 
-        if (S_ISDIR(st.st_mode))
+        if (parent_fd >= 0) close(parent_fd);
+        if (error != 0 && !(force && error == ENOENT))
         {
-            if (!recursive)
-            {
-                write_str(ERDEMOS_ERROR_COLOR "ersh: rm: cannot remove directory (use -r): " COLOR_RESET);
-                write_str(original_path);
-                write_str("\n");
-                if (!force)
-                {
-                    close(parent_fd);
-                    return 1;
-                }
-            }
-            else
-            {
-                if (remove_directory_recursive(parent_fd, name) != 0)
-                {
-                    if (!force)
-                    {
-                        write_str(ERDEMOS_ERROR_COLOR "ersh: rm: cannot remove directory: " COLOR_RESET);
-                        write_str(original_path);
-                        write_str("\n");
-                        close(parent_fd);
-                        return 1;
-                    }
-                }
-            }
+            fprintf(stderr, "ersh: rm: cannot remove '%s': %s\n", original_path, strerror(error));
+            result = 1;
         }
-        else
-        {
-            if (unlinkat(parent_fd, name, 0) != 0)
-            {
-                if (!force)
-                {
-                    write_str(ERDEMOS_ERROR_COLOR "ersh: rm: cannot remove file: " COLOR_RESET);
-                    write_str(original_path);
-                    write_str("\n");
-                    close(parent_fd);
-                    return 1;
-                }
-            }
-        }
-
-        close(parent_fd);
         arg_idx++;
     }
 
-    return 0;
+    return result;
 }
 
-static int remove_directory_recursive(int parent_fd, const char *path)
+static int remove_directory_recursive(int parent_fd, const char *path, int force)
 {
     int fd = openat(parent_fd, path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
     {
+        if (force && errno == ENOENT) return 0;
         return -1;
     }
 
     DIR *dir = fdopendir(fd);
     if (dir == NULL)
     {
+        int error = errno;
         close(fd);
+        errno = error;
         return -1;
     }
 
@@ -693,7 +720,9 @@ static int remove_directory_recursive(int parent_fd, const char *path)
         {
             if (errno != 0)
             {
+                int error = errno;
                 closedir(dir);
+                errno = error;
                 return -1;
             }
             break;
@@ -707,15 +736,20 @@ static int remove_directory_recursive(int parent_fd, const char *path)
         struct stat st;
         if (fstatat(fd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0)
         {
+            if (force && errno == ENOENT) continue;
+            int error = errno;
             closedir(dir);
+            errno = error;
             return -1;
         }
 
         if (S_ISDIR(st.st_mode))
         {
-            if (remove_directory_recursive(fd, entry->d_name) != 0)
+            if (remove_directory_recursive(fd, entry->d_name, force) != 0)
             {
+                int error = errno;
                 closedir(dir);
+                errno = error;
                 return -1;
             }
         }
@@ -723,7 +757,10 @@ static int remove_directory_recursive(int parent_fd, const char *path)
         {
             if (unlinkat(fd, entry->d_name, 0) != 0)
             {
+                if (force && errno == ENOENT) continue;
+                int error = errno;
                 closedir(dir);
+                errno = error;
                 return -1;
             }
         }
@@ -733,7 +770,12 @@ static int remove_directory_recursive(int parent_fd, const char *path)
     {
         return -1;
     }
-    return unlinkat(parent_fd, path, AT_REMOVEDIR);
+    if (unlinkat(parent_fd, path, AT_REMOVEDIR) != 0)
+    {
+        if (force && errno == ENOENT) return 0;
+        return -1;
+    }
+    return 0;
 }
 
 static int builtin_touch(char **args)
@@ -744,16 +786,32 @@ static int builtin_touch(char **args)
         return 1;
     }
 
-    int fd = open(args[1], O_WRONLY | O_CREAT | O_NOCTTY | O_NONBLOCK, 0666);
-    if (fd < 0)
+    if (utimensat(AT_FDCWD, args[1], NULL, 0) == 0) return 0;
+    if (errno != ENOENT)
     {
-        write_str(ERDEMOS_ERROR_COLOR "ersh: touch: cannot create file: " COLOR_RESET);
-        write_str(args[1]);
-        write_str("\n");
+        fprintf(stderr, "ersh: touch: cannot update '%s': %s\n", args[1], strerror(errno));
         return 1;
     }
 
-    close(fd);
+    int fd = open(args[1], O_WRONLY | O_CREAT | O_NOCTTY | O_NONBLOCK, 0666);
+    if (fd < 0)
+    {
+        fprintf(stderr, "ersh: touch: cannot create '%s': %s\n", args[1], strerror(errno));
+        return 1;
+    }
+
+    if (futimens(fd, NULL) != 0)
+    {
+        int error = errno;
+        close(fd);
+        fprintf(stderr, "ersh: touch: cannot update '%s': %s\n", args[1], strerror(error));
+        return 1;
+    }
+    if (close(fd) != 0)
+    {
+        fprintf(stderr, "ersh: touch: cannot close '%s': %s\n", args[1], strerror(errno));
+        return 1;
+    }
     return 0;
 }
 
@@ -845,9 +903,7 @@ static int execute(char **args)
     else
     {
         // Parent process
-        int status;
-        waitpid(pid, &status, 0);
-        return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+        return wait_for_child(pid);
     }
 }
 
@@ -855,7 +911,7 @@ int main(int argc, char **argv)
 {
     char line[MAX_CMD_LEN];
     char *args[MAX_ARGS];
-    ssize_t n;
+    int status = 0;
 
     init_shell = argc == 2 && strcmp(argv[1], "--init-shell") == 0;
 
@@ -867,21 +923,31 @@ int main(int argc, char **argv)
         write_str(ERDEMOS_PROMPT_COLOR "> " ERDEMOS_COMMAND_COLOR);
 
         // Read command
-        n = read(0, line, sizeof(line) - 1);
-        if (n <= 0)
+        int read_result = read_command(line, sizeof(line));
+        if (read_result == 0)
         {
             break;
         }
-        line[n] = '\0';
+        if (read_result < 0)
+        {
+            status = 1;
+            if (read_result == -1) break;
+            continue;
+        }
 
         // Parse and execute
-        if (parse_args(line, args) > 0)
+        int count = parse_args(line, args);
+        if (count < 0)
         {
-            execute(args);
+            status = 1;
+        }
+        else if (count > 0)
+        {
+            status = execute(args);
         }
     }
 
     write_str("\n");
-    return 0;
+    return status;
 }
 
