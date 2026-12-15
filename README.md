@@ -30,7 +30,7 @@ The custom shell includes the following built-in commands:
 - `cd <dir>` - Change directory
 - `exit` - Exit shell (returns to init)
 - `help [command]` - Show built-in commands or detailed help for a specific command
-- `kbd <layout>` - Change keyboard layout (trq for Turkish Q, trf for Turkish F, en for English)
+- `loadkeys <layout>` - Change keyboard layout (trq for Turkish Q, trf for Turkish F, en for English)
 - `license` - Show license (displays copyright and Apache License 2.0 information)
 - `ls [-al] [dir]` - List directory contents (supports -a for all files, -l for long format)
 - `mkdir <dir>` - Create directory
@@ -38,7 +38,7 @@ The custom shell includes the following built-in commands:
 - `pwd` - Print working directory
 - `rm [-rf] <file/dir>` - Remove file or directory (supports -r/-R for recursive, -f for force)
 - `touch <file>` - Create empty file
-- `ver` - Show version (displays "erdemOS" and version number)
+- `version` - Show version (displays "erdemOS" and version number)
 
 External commands can also be executed if available in the initramfs.
 
